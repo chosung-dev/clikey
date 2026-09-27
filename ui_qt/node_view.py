@@ -878,6 +878,70 @@ def remap_modifiers(viewer, ctrl: bool, shift: bool, alt: bool) -> None:
         viewer._cursor_text.setVisible(False)
 
 
+#: 선을 잡을 수 있는 두께. 선 자체는 2px 라 그대로 겨누기에는 가늘다.
+PIPE_HIT_WIDTH = 16.0
+
+
+def _pipe_hit_near_line() -> None:
+    """선은 가까이 갔을 때만 잡힌다.
+
+    QGraphicsPathItem 의 기본 shape() 은 그린 경로를 굵게 두른 뒤 경로 자체를
+    더한다(qt_graphicsItem_shapeFromPath). 곧게 내려가는 선은 감싸는 넓이가
+    없어 티가 나지 않지만, 되돌아가는 반복선은 옆으로 크게 돌아 사각형을
+    이룬다. 그러면 그 안쪽이 통째로 선의 몫이 되어, 네모 안 어디에 마우스를
+    올려도 반복선이 잡혔다. 두른 테두리만 남긴다.
+    """
+    if getattr(PipeItem, "_clikey_thin_hit", False):
+        return
+
+    def shape(self):
+        stroker = QtGui.QPainterPathStroker()
+        stroker.setWidth(PIPE_HIT_WIDTH)
+        stroker.setCapStyle(QtCore.Qt.RoundCap)
+        stroker.setJoinStyle(QtCore.Qt.RoundJoin)
+        return stroker.createStroke(self.path())
+
+    PipeItem.shape = shape
+    PipeItem._clikey_thin_hit = True
+
+
+def cancel_live_pipe(viewer) -> bool:
+    """포트에서 끌어내던 선을 물린다. 그리던 것이 없었으면 False.
+
+    우클릭이 하는 일과 같다 (빈 곳을 누른 것으로 친다). 이미 이어져 있던 선을
+    떼어내 끌던 중이었다면 그 선은 잡은 순간 지워졌으므로, 우클릭과 마찬가지로
+    끊긴 채로 남는다.
+    """
+    if not viewer._LIVE_PIPE.isVisible():
+        return False
+    viewer.end_live_connection()
+    viewer._detached_port = None
+    return True
+
+
+def _keep_zoom_on_resize() -> None:
+    """뷰 크기가 바뀌어도 확대율은 건드리지 않는다.
+
+    NodeGraphQt 는 뷰가 커지거나 작아지면 보이던 만큼을 새 크기에 다시 맞춰
+    넣는다(resizeEvent -> _set_viewer_zoom -> fitInView). 옆 패널이 드나드는
+    것뿐인데 캔버스가 28% 씩 줄었다 늘었다 하고, 한 번 오갈 때마다 확대율이
+    조금씩 밀려 원래대로 돌아오지 않는다. 창 크기는 볼 수 있는 넓이를 바꾸는
+    것이지 그림의 크기를 바꾸는 것이 아니다.
+    """
+    if getattr(NodeViewer, "_clikey_keep_zoom", False):
+        return
+
+    def resize(self, event):
+        w, h = self.size().width(), self.size().height()
+        if 0 in (w, h):                     # 원본이 지키던 것 — 0 이면 되돌린다
+            self.resize(self._last_size)
+        self._last_size = self.size()
+        QtWidgets.QGraphicsView.resizeEvent(self, event)
+
+    NodeViewer.resizeEvent = resize
+    NodeViewer._clikey_keep_zoom = True
+
+
 def _ctrl_adds_to_selection() -> None:
     """Ctrl 을 누른 채 노드를 눌러 하나씩 더 고른다.
 
@@ -972,6 +1036,8 @@ def make_graph_widget() -> NodeGraph:
     _quiet_pipe_hover()
     _click_only_selects_pipes()
     _ctrl_adds_to_selection()
+    _keep_zoom_on_resize()
+    _pipe_hit_near_line()
 
     ng = NodeGraph(layout_direction=LayoutDirectionEnum.VERTICAL.value)
 

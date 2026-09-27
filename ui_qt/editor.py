@@ -14,6 +14,7 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -136,9 +137,16 @@ class EditorWindow(FramelessWindow):
 
         middle.addWidget(self.ng.widget, 1)
 
-        middle.addWidget(self._vrule())
+        #: 패널을 넣거나 뺄 참인가. 마우스에서 손을 뗄 때까지 미룬다.
+        self._want_inspector = None
+        self._inspector_rule = self._vrule()
+        middle.addWidget(self._inspector_rule)
         self.inspector = Inspector(ratio)
         self.inspector.on_pick_coord = self.begin_pick_coord
+        self.inspector.shown_node.connect(self._show_inspector)
+        # 패널은 만들어질 때 이미 "빈 상태" 를 알렸다 — 그때는 이을 곳이
+        # 없었으므로 첫 모습만 여기서 맞춘다. 첫 그림은 미룰 것이 없다.
+        self._apply_inspector(self.inspector.node is not None)
         middle.addWidget(self.inspector)
 
         middle_holder = QWidget()
@@ -200,7 +208,7 @@ class EditorWindow(FramelessWindow):
         QShortcut(QKeySequence("Ctrl+D"), self, self.duplicate_selected)
         QShortcut(QKeySequence("Ctrl+L"), self, self.tidy_layout)
         QShortcut(QKeySequence("Ctrl+F"), self, self.palette.focus_search)
-        QShortcut(QKeySequence("Escape"), self, self.end_pick_coord)
+        QShortcut(QKeySequence("Escape"), self, self.press_escape)
         # Windows 에서 QKeySequence.Redo 는 Ctrl+Y 다. 같은 키를 두 번 걸면
         # Qt 가 모호하다고 보고 아무것도 실행하지 않으므로 직접 지정한다.
         QShortcut(QKeySequence("Ctrl+Z"), self, self.undo)
@@ -948,6 +956,12 @@ class EditorWindow(FramelessWindow):
             ui.view.set_pickable(can)
         self.status.setText("좌표를 가져올 노드를 클릭하세요  ·  Esc 취소")
 
+    def press_escape(self) -> None:
+        """Esc — 하던 것을 물린다. 끌어내던 선이 있으면 그것이 먼저다."""
+        if node_view.cancel_live_pipe(self.ng.viewer()):
+            return
+        self.end_pick_coord()
+
     def end_pick_coord(self) -> None:
         if not self._pick_targets:
             return
@@ -998,6 +1012,32 @@ class EditorWindow(FramelessWindow):
             self.inspector.show_node(None, None)
             return
         self._show_in_inspector(self.by_ui_name.get(nodes[0].name()))
+
+    def _show_inspector(self, showing: bool) -> None:
+        """고른 노드가 있을 때만 오른쪽 자리를 내준다. 손을 뗀 뒤에 움직인다.
+
+        자리를 내주면 캔버스가 좁아진다. 이 일을 마우스 사건 한가운데에서
+        해버리면, 아직 처리 중인 그 사건이 바뀐 좌표계로 이어져 방금 누른
+        노드가 커서를 따라 딸려 간다 — 클릭만 했는데 노드가 오른쪽으로
+        옮겨져 있었다. 그래서 한 박자 미루고, 버튼을 쥐고 있으면 더 기다린다.
+        """
+        self._want_inspector = showing
+        QTimer.singleShot(0, self._settle_inspector)
+
+    def _settle_inspector(self) -> None:
+        if self._want_inspector is None:
+            return
+        if QApplication.mouseButtons() != Qt.NoButton:
+            QTimer.singleShot(16, self._settle_inspector)   # 아직 쥐고 있다
+            return
+        showing, self._want_inspector = self._want_inspector, None
+        self._apply_inspector(showing)
+
+    def _apply_inspector(self, showing: bool) -> None:
+        # 캔버스가 좁아져도 확대율과 보던 자리는 그대로다 — node_view 의
+        # _keep_zoom_on_resize 가 크기 변화에 따른 다시 맞춤을 막아 준다.
+        self.inspector.setVisible(showing)
+        self._inspector_rule.setVisible(showing)
 
     def _show_in_inspector(self, node_id) -> None:
         # 분기 목록이 캔버스와 맞도록 연결을 먼저 되읽는다

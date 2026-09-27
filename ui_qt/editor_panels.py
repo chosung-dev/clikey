@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import QEvent, QMimeData, Qt
+from PySide6.QtCore import QEvent, QMimeData, Qt, Signal
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
     QApplication,
@@ -393,6 +393,10 @@ PORT_NAME = {"next": "다음", "true": "있음", "false": "없음",
 class Inspector(QWidget):
     """선택한 노드의 값을 보여주고 고친다."""
 
+    #: 보여줄 노드가 생겼는지. 자리를 넣고 빼는 몫은 편집기에 있다 —
+    #: 옆의 경계선도 함께 움직여야 하기 때문이다.
+    shown_node = Signal(bool)
+
     def __init__(self, ratio: float):
         super().__init__()
         self.ratio = ratio
@@ -458,17 +462,8 @@ class Inspector(QWidget):
         self.graph = graph
 
         if node is None:
-            title = QLabel("속성")
-            title.setStyleSheet("font-size: 12px; font-weight: 600;")
-            self.head_lay.addWidget(title)
-            self.head_lay.addStretch(1)
-
-            empty = QLabel("노드를 선택하면\n설정이 여기에 나타납니다.")
-            empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"font-size: 12px; color: {T.INK_4};")
-            self.body_lay.addStretch(1)
-            self.body_lay.addWidget(empty)
-            self.body_lay.addStretch(2)
+            # 빈 패널을 보여 주는 대신 통째로 접는다. 안내문은 필요 없다.
+            self.shown_node.emit(False)
             return
 
         # 머리말
@@ -489,6 +484,7 @@ class Inspector(QWidget):
             self.body_lay.addWidget(branches)
 
         self.body_lay.addStretch(1)
+        self.shown_node.emit(True)
 
     # ------------------------------------------------------------
 
