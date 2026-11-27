@@ -93,8 +93,12 @@ def start(port: int = PORT) -> bool:
             # mcp.run() 을 쓰지 않는다. 그쪽은 서버를 안에서 만들고 버려 손잡이가
             # 남지 않아, 끄려면 앱을 통째로 다시 시작해야 한다.
             app = mcp.streamable_http_app(streamable_http_path="/mcp", host=HOST)
+            # log_config=None — uvicorn 의 기본 로그 설정은 sys.stdout 에 색을
+            # 칠할지 보려고 isatty() 를 부르는데, 창 모드 exe 에서는 stdout 이
+            # None 이라 "Unable to configure formatter 'default'" 로 넘어진다.
             _server = uvicorn.Server(uvicorn.Config(
-                app, host=HOST, port=port, log_level="warning"))
+                app, host=HOST, port=port, log_level="warning",
+                log_config=None))
             ready.set()
             loop.run_until_complete(_server.serve())
         except Exception as exc:
