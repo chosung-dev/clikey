@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QIntValidator,
     QKeySequence,
     QPixmap,
+    QValidator,
 )
 
 from PySide6.QtWidgets import (
@@ -46,23 +47,47 @@ class TextField(QLineEdit):
         self.editingFinished.connect(lambda: on_change(self.text()))
 
 
+def _allow_empty(validator: QValidator) -> QValidator:
+    """빈 칸도 완성된 값으로 받게 한다.
+
+    Qt 는 빈 칸을 '아직 쓰는 중'으로 보아 editingFinished 를 내지 않는다.
+    그러면 값을 지워 '없음'으로 되돌릴 길이 막힌다.
+    """
+    original = validator.validate
+
+    def validate(text, pos):
+        if not text.strip():
+            return QValidator.Acceptable, text, pos
+        return original(text, pos)
+
+    validator.validate = validate
+    return validator
+
+
 class NumberField(QLineEdit):
-    """숫자 입력. 비우거나 잘못 쓰면 직전 값으로 되돌린다."""
+    """숫자 입력. 비우거나 잘못 쓰면 직전 값으로 되돌린다.
+
+    optional 이면 비우는 것도 값이다 — None 을 넘긴다. 0 과는 다르다:
+    키 누르는 시간처럼 '비우면 기본값, 0 이면 0' 인 칸이 있다.
+    """
 
     def __init__(self, value, on_change: Setter, decimals: int = 0,
-                 minimum: float = 0.0, maximum: float = 1e9, suffix: str = ""):
+                 minimum: float = 0.0, maximum: float = 1e9, suffix: str = "",
+                 optional: bool = False):
         self.decimals = decimals
         self.minimum = minimum
         self.maximum = maximum
+        self.optional = optional
         super().__init__(self._format(value))
         self.setObjectName("Field")
         self.setFixedHeight(32)
         self.setAlignment(Qt.AlignLeft)
 
         if decimals:
-            self.setValidator(QDoubleValidator(minimum, maximum, decimals, self))
+            validator = QDoubleValidator(minimum, maximum, decimals, self)
         else:
-            self.setValidator(QIntValidator(int(minimum), int(maximum), self))
+            validator = QIntValidator(int(minimum), int(maximum), self)
+        self.setValidator(_allow_empty(validator) if optional else validator)
 
         if suffix:
             self.setPlaceholderText(suffix)
@@ -71,6 +96,8 @@ class NumberField(QLineEdit):
         self.editingFinished.connect(lambda: self._commit(on_change))
 
     def _format(self, value) -> str:
+        if self.optional and (value is None or value == ""):
+            return ""
         try:
             number = float(value)
         except (TypeError, ValueError):
@@ -81,6 +108,11 @@ class NumberField(QLineEdit):
         return str(int(number))
 
     def _commit(self, on_change: Setter) -> None:
+        if self.optional and not self.text().strip():
+            self.setText("")
+            self._last = ""
+            on_change(None)
+            return
         try:
             number = float(self.text())
         except ValueError:
@@ -344,6 +376,34 @@ class PointField(QWidget):
         self.on_change({"x": 0, "y": 0})
 
 
+_MODIFIER_NAMES = (
+    (Qt.ControlModifier, "ctrl"),
+    (Qt.AltModifier, "alt"),
+    (Qt.ShiftModifier, "shift"),
+    (Qt.MetaModifier, "win"),
+)
+
+# 숫자 패드에서 온 Qt 키 -> hotkeys.NUMPAD_SCAN 의 이름.
+# NumLock 이 꺼져 있으면 같은 자리가 Home·End 같은 키로 오므로 그것도 받는다.
+_NUMPAD_KEYS = {
+    **{getattr(Qt, f"Key_{d}"): f"num {d}" for d in range(10)},
+    Qt.Key_Insert: "num 0", Qt.Key_End: "num 1", Qt.Key_Down: "num 2",
+    Qt.Key_PageDown: "num 3", Qt.Key_Left: "num 4", Qt.Key_Clear: "num 5",
+    Qt.Key_Right: "num 6", Qt.Key_Home: "num 7", Qt.Key_Up: "num 8",
+    Qt.Key_PageUp: "num 9",
+    Qt.Key_Period: "num .", Qt.Key_Comma: "num .", Qt.Key_Delete: "num .",
+    Qt.Key_Asterisk: "num *", Qt.Key_Slash: "num /",
+    Qt.Key_Minus: "num minus", Qt.Key_Plus: "num plus",
+}
+
+
+def _numpad_name(event) -> str:
+    """숫자 패드 키면 그 이름, 아니면 빈 문자열."""
+    if not event.modifiers() & Qt.KeypadModifier:
+        return ""
+    return _NUMPAD_KEYS.get(event.key(), "")
+
+
 class HotkeyField(QWidget):
     """키를 눌러 단축키를 정한다."""
 
@@ -425,8 +485,15 @@ class HotkeyField(QWidget):
         if key in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta):
             return          # 수정키만으론 확정하지 않는다
 
-        combo = QKeySequence(event.keyCombination()).toString()
-        normalized = hotkeys.normalize(combo)
+        numpad = _numpad_name(event)
+        if numpad:
+            # Qt 는 'Num++' 처럼 적어 + 와 - 가 구분자와 엉킨다. 직접 짓는다.
+            mods = [name for flag, name in _MODIFIER_NAMES
+                    if event.modifiers() & flag]
+            normalized = "+".join(mods + [numpad])
+        else:
+            combo = QKeySequence(event.keyCombination()).toString()
+            normalized = hotkeys.normalize(combo)
         if not normalized or hotkeys.is_bare_modifier(normalized):
             return
 
@@ -1125,6 +1192,10 @@ FIELDS: Dict[str, List[Spec]] = {
         ("mouse_move_duration", "마우스 이동 시간", "unit",
          {"decimals": 2, "minimum": 0, "maximum": 5, "unit": "초"},
          "0 초면 좌표로 곧바로 옮깁니다. 0.3 초쯤 주면 사람이 옮긴 것처럼 보입니다."),
+        ("key_hold", "키 누르는 시간", "unit",
+         {"decimals": 2, "minimum": 0, "maximum": 60, "unit": "초",
+          "optional": True, "placeholder": "비우면 바로 뗌"},
+         "키 누르기 노드에 누르는 시간을 따로 적지 않았으면 이 값을 씁니다"),
     ],
     "stop": [
         ("hotkey", "종료 단축키", "hotkey", {},
@@ -1140,7 +1211,14 @@ FIELDS: Dict[str, List[Spec]] = {
     "mouse_down": [("button", "버튼", "choice", {"options": BUTTONS}, "")],
     "mouse_up": [("button", "버튼", "choice", {"options": BUTTONS}, "")],
 
-    "key_press": [("key", "보낼 키", "key", {}, "")],
+    "key_press": [
+        ("key", "보낼 키", "key", {}, ""),
+        ("hold", "누르는 시간", "unit",
+         {"decimals": 2, "minimum": 0, "maximum": 60, "unit": "초",
+          "optional": True, "placeholder": "비우면 바로 뗌"},
+         "값을 넣으면 그만큼 누르고 있다가 뗍니다. 비우면 시작 노드의 "
+         "'키 누르는 시간'을 따르고, 0 이면 그 값과 상관없이 바로 뗍니다."),
+    ],
     "key_down": [("key", "누르고 있을 키", "key", {}, "")],
     "key_up": [("key", "뗄 키", "key", {}, "")],
 
@@ -1217,13 +1295,14 @@ def image_key(node_type: str) -> str:
 
 
 DEFAULTS: Dict[str, Dict[str, Any]] = {
-    "start": {"hotkey": "", "step_delay": 0.03, "mouse_move_duration": 0.0},
+    "start": {"hotkey": "", "step_delay": 0.03, "mouse_move_duration": 0.0,
+              "key_hold": None},
     "stop": {"hotkey": ""},
     "mouse_click": {"button": "left", "pos": {"x": 0, "y": 0}},
     "mouse_move": {"pos": {"x": 0, "y": 0}},
     "mouse_down": {"button": "left"},
     "mouse_up": {"button": "left"},
-    "key_press": {"key": "enter"},
+    "key_press": {"key": "enter", "hold": None},
     "key_down": {"key": "shift"},
     "key_up": {"key": "shift"},
     "delay": {"seconds": 0.5},
@@ -1271,6 +1350,8 @@ def build_widget(kind: str, value, options: Dict[str, Any], on_change: Setter) -
             decimals=options.get("decimals", 0),
             minimum=options.get("minimum", 0),
             maximum=options.get("maximum", 1e9),
+            suffix=options.get("placeholder", ""),
+            optional=options.get("optional", False),
         )
     if kind == "tolerance":
         return ToleranceField(

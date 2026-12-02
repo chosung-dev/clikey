@@ -518,6 +518,12 @@ class Inspector(QWidget):
                         lambda rgb, n=node: self._captured_color(n, rgb))
             elif kind == "tolerance":
                 options = dict(options, base=node.params.get("color"))
+            elif node.type == "key_press" and key == "hold":
+                # 비워 두면 무엇을 따르는지 칸 안에서 바로 보이게 한다
+                start = graph.start_node() if graph is not None else None
+                default = start.params.get("key_hold") if start is not None else None
+                if default:
+                    options = dict(options, placeholder=f"비우면 기본 {default}초")
             widget = build_widget(
                 kind,
                 node.params.get(key, DEFAULTS.get(node.type, {}).get(key)),

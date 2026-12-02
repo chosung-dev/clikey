@@ -521,6 +521,8 @@ def summarize(node) -> str:
             ref = (x if isinstance(x, dict) else y).get("ref")
             return f"@{ref} 좌표"
         return f"{x}, {y}"
+    if node.type == "key_press" and p.get("hold"):
+        return f"{p.get('key', '')} · {p['hold']}초"
     if node.type.startswith("key_"):
         return str(p.get("key", ""))
     if node.type in ("mouse_down", "mouse_up"):

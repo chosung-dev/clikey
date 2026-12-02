@@ -103,7 +103,8 @@ def stop_hotkey(stop: threading.Event, key: str = STOP_HOTKEY):
     name = hotkeys.normalize(key or "")
     if name and not hotkeys.is_bare_modifier(name):
         try:
-            handle = _get_keyboard().add_hotkey(name, stop.set, suppress=False)
+            handle = _get_keyboard().add_hotkey(
+                hotkeys.for_keyboard(name), stop.set, suppress=False)
         except Exception:
             handle = None
     try:

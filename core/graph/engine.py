@@ -63,6 +63,24 @@ def _as_fraction(answer):
     return x, y
 
 
+#: 키 누르기의 길게 누르는 시간 상한. 실수로 큰 값을 넣어도 키를 오래
+#: 붙들고 있지 않게 한다. 편집기 칸의 최댓값과 같다.
+MAX_HOLD_SECONDS = 60.0
+
+
+def _hold_seconds(value) -> Optional[float]:
+    """키 누르기의 길게 누르는 시간. 없거나 0 이하면 None — 바로 뗀다."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    if seconds <= 0:
+        return None
+    return min(seconds, MAX_HOLD_SECONDS)
+
+
 class StopReason:
     COMPLETED = "completed"      # 갈 곳이 없어 자연히 끝남
     STOP_NODE = "stop_node"      # 중지 노드를 만남
@@ -542,8 +560,43 @@ class GraphExecutor:
             pass
         return "next"
 
+    def _key_hold(self, node: Node) -> Optional[float]:
+        """키 누르기 노드가 누르고 있을 시간. None 이면 바로 뗀다.
+
+        노드에 적은 값이 먼저다. 비어 있으면 시작 노드의 기본값을 따른다 —
+        0 을 적으면 기본값이 있어도 바로 뗀다.
+        """
+        own = node.params.get("hold")
+        if own is None or own == "":
+            start = self.graph.start_node()
+            own = start.params.get("key_hold") if start is not None else None
+        return _hold_seconds(own)
+
     def _do_key_press(self, node: Node) -> str:
-        return self._key_action(node, "press")
+        hold = self._key_hold(node)
+        if hold is None:
+            return self._key_action(node, "press")
+
+        from core import hotkeys
+
+        key = hotkeys.single_key(node.params.get("key") or "")
+        if not key:
+            return "next"
+        kb = _get_keyboard()
+        try:
+            kb.press(key)
+        except Exception:
+            return "next"
+        try:
+            # 정지(F9)가 오면 기다림을 끊는다. 그래도 떼는 것은 반드시 한다 —
+            # 누른 채 끝나면 그 키가 계속 눌린 것으로 남는다.
+            self._interruptible_sleep(hold)
+        finally:
+            try:
+                kb.release(key)
+            except Exception:
+                pass
+        return "next"
 
     def _do_key_down(self, node: Node) -> str:
         return self._key_action(node, "down")

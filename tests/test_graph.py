@@ -662,6 +662,12 @@ class FakeHand:
     def press_and_release(self, key):
         self.done.append(("key", key))
 
+    def press(self, key):
+        self.done.append(("press", key))
+
+    def release(self, key):
+        self.done.append(("release", key))
+
     def write(self, text):
         self.done.append(("text", text))
 
@@ -809,8 +815,88 @@ def test_act_requires_a_prompt():
 
 # ----------------------------------------------------------------
 
+# ---------------------------------------------------------------- 키 누르기
+
+
+def key_run(params, stop_after=None, start=None):
+    """가짜 키보드로 키 누르기 노드를 돌린다. (결과, 시킨 일, 걸린 시간).
+
+    뒤에 키 하나를 더 이어 둔다 — 멈췄을 때 거기까지 가지 않는지 보려고.
+    """
+    import time
+    from core.graph import engine as _engine
+
+    g = Graph()
+    g.add_node("start", start or {}, node_id="s")
+    g.add_node("key_press", params, node_id="k")
+    g.add_node("key_press", {"key": "z", "hold": 0}, node_id="after")
+    g.connect("s", "k")
+    g.connect("k", "after")
+
+    hand = FakeHand()
+    saved = _engine._keyboard
+    _engine._keyboard = hand
+    began = time.perf_counter()
+    stop = (lambda: time.perf_counter() - began > stop_after) if stop_after else None
+    try:
+        result = GraphExecutor(g, stop_callback=stop).run()
+        return result, hand.done, time.perf_counter() - began
+    finally:
+        _engine._keyboard = saved
+
+
+def test_key_press_without_hold_taps():
+    for hold in (None, 0, "", False):
+        params = {"key": "a"} if hold is None else {"key": "a", "hold": hold}
+        result, done, _ = key_run(params)
+        assert done == [("key", "a"), ("key", "z")], (hold, done)
+        assert result.reason == StopReason.COMPLETED
+
+
+def test_key_press_with_hold_waits_then_releases():
+    result, done, elapsed = key_run({"key": "a", "hold": 0.15})
+    assert done == [("press", "a"), ("release", "a"), ("key", "z")], done
+    assert elapsed >= 0.15, elapsed
+    assert result.reason == StopReason.COMPLETED
+
+
+def test_key_press_hold_released_when_stopped():
+    result, done, elapsed = key_run({"key": "shift", "hold": 5}, stop_after=0.1)
+    assert done == [("press", "shift"), ("release", "shift")], done
+    assert elapsed < 1.0, elapsed
+    assert result.reason == StopReason.STOPPED
+
+
+def test_key_press_takes_start_default_when_empty():
+    for own in (None, ""):
+        params = {"key": "a"} if own is None else {"key": "a", "hold": own}
+        _, done, elapsed = key_run(params, start={"key_hold": 0.12})
+        # 뒤의 z 는 hold 0 — 기본값이 있어도 바로 뗀다
+        assert done == [("press", "a"), ("release", "a"), ("key", "z")], (own, done)
+        assert elapsed >= 0.12, elapsed
+
+
+def test_key_press_own_hold_beats_start_default():
+    _, done, elapsed = key_run({"key": "a", "hold": 0.05}, start={"key_hold": 5})
+    assert done == [("press", "a"), ("release", "a"), ("key", "z")], done
+    assert elapsed < 1.0, elapsed
+
+
+def test_key_press_start_default_null_taps():
+    _, done, _ = key_run({"key": "a"}, start={"key_hold": None})
+    assert done == [("key", "a"), ("key", "z")], done
+
+
+def test_key_press_hold_roundtrips_null():
+    g = Graph()
+    g.add_node("key_press", {"key": "a", "hold": None}, node_id="k")
+    again = Graph.from_json(g.to_json())
+    assert "hold" in again.nodes["k"].params
+    assert again.nodes["k"].params["hold"] is None
+
+
 def main():
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    tests =[v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
     for fn in tests:
         try:

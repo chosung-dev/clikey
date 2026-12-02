@@ -22,18 +22,59 @@ _FROM_PRETTY = {v.lower(): k for k, v in _PRETTY.items()}
 _FROM_PRETTY.update({"pageup": "page up", "pagedown": "page down"})
 
 
+# ---------------------------------------------------------------- 숫자 패드
+#
+# keyboard 는 "3" 이라는 이름에 윗줄 3 과 숫자 패드 3 을 함께 묶는다. 이름으로
+# 걸면 둘을 가를 수 없어, 숫자 패드 키는 우리 이름으로 적어 두었다가 걸 때
+# 그 키만의 스캔 코드로 바꾼다. 스캔 코드는 NumLock 과 상관없이 같다.
+#
+# "+" 와 "-" 는 조합 구분자라 이름에 쓸 수 없어 plus / minus 로 적는다.
+# 숫자 패드 Enter 는 keyboard 가 보통 Enter 와 같은 코드로 알려 주므로 넣지 않는다.
+
+NUMPAD_SCAN: Dict[str, int] = {
+    "num 0": 82, "num 1": 79, "num 2": 80, "num 3": 81, "num 4": 75,
+    "num 5": 76, "num 6": 77, "num 7": 71, "num 8": 72, "num 9": 73,
+    "num .": 83, "num *": 55, "num minus": 74, "num plus": 78,
+    "num /": 0xE035,
+}
+
+_NUMPAD_PRETTY = {"num minus": "Num -", "num plus": "Num +"}
+
+
+def _merge_numpad(chunks: List[str]) -> List[str]:
+    """["num", "3"] -> ["num 3"]. Qt 가 숫자 패드 키를 'Num+3' 으로 적는다."""
+    out: List[str] = []
+    i = 0
+    while i < len(chunks):
+        if chunks[i] == "num" and i + 1 < len(chunks):
+            name = f"num {chunks[i + 1]}"
+            if name in NUMPAD_SCAN:
+                out.append(name)
+                i += 2
+                continue
+        out.append(chunks[i])
+        i += 1
+    return out
+
+
 def normalize(text: str) -> str:
     """화면 표기 -> keyboard 표기. 빈 문자열이면 단축키 없음."""
     if not text:
         return ""
+    text = str(text).lower()
+    # 숫자 패드 +, - 는 구분자와 겹친다. 가르기 전에 이름으로 바꿔 둔다.
+    # 앞 둘은 Qt 표기("Num++"), 뒤 둘은 화면 표기("Num +").
+    for written, name in (("num++", "num plus"), ("num+-", "num minus"),
+                          ("num +", "num plus"), ("num -", "num minus")):
+        text = text.replace(written, name)
     parts = []
-    for chunk in str(text).replace("-", "+").split("+"):
+    for chunk in text.replace("-", "+").split("+"):
         chunk = chunk.strip()
         if not chunk:
             continue
         low = chunk.lower()
         parts.append(_FROM_PRETTY.get(low, low))
-    return "+".join(parts)
+    return "+".join(_merge_numpad(parts))
 
 
 def display(text: str) -> str:
@@ -45,9 +86,25 @@ def display(text: str) -> str:
         chunk = chunk.strip()
         if not chunk:
             continue
-        parts.append(_PRETTY.get(chunk.lower(), chunk.upper()
+        low = chunk.lower()
+        if low in NUMPAD_SCAN:
+            parts.append(_NUMPAD_PRETTY.get(low, "Num " + low[4:].upper()))
+            continue
+        parts.append(_PRETTY.get(low, chunk.upper()
                                  if len(chunk) == 1 else chunk.capitalize()))
     return "+".join(parts)
+
+
+def for_keyboard(text: str):
+    """keyboard.add_hotkey 에 넘길 값.
+
+    숫자 패드 키가 없으면 문자열 그대로, 있으면 그 자리를 스캔 코드로 바꾼
+    목록. keyboard 는 목록 하나를 '한꺼번에 누르는 조합 하나'로 읽는다.
+    """
+    parts = [p for p in normalize(text).split("+") if p]
+    if not any(p in NUMPAD_SCAN for p in parts):
+        return "+".join(parts)
+    return [NUMPAD_SCAN.get(p, p) for p in parts]
 
 
 # QKeySequence 가 알아듣는 이름 (화면 표기와 다른 것만)
@@ -147,7 +204,8 @@ class HotkeyBinder:
                         pass
 
             try:
-                self._handles.append(kb.add_hotkey(key, run_all, suppress=False))
+                self._handles.append(
+                    kb.add_hotkey(for_keyboard(key), run_all, suppress=False))
                 self._bound[key] = " · ".join(label for label, _ in items)
             except Exception:
                 failed.append(key)
