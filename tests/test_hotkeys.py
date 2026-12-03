@@ -42,9 +42,9 @@ def test_display_then_normalize_roundtrips():
 
 
 def test_for_keyboard_uses_numpad_scan_code():
-    assert hotkeys.for_keyboard("num 3") == [81]
-    assert hotkeys.for_keyboard("ctrl+num 3") == ["ctrl", 81]
-    assert hotkeys.for_keyboard("Num+3") == [81]           # 옛 값도
+    assert hotkeys.for_keyboard("num 3") == (81,)
+    assert hotkeys.for_keyboard("ctrl+num 3") == ("ctrl", 81)
+    assert hotkeys.for_keyboard("Num+3") == (81,)          # 옛 값도
     assert hotkeys.for_keyboard("f8") == "f8"               # 나머지는 그대로
     assert hotkeys.for_keyboard("ctrl+1") == "ctrl+1"
 
@@ -60,6 +60,38 @@ def test_keyboard_accepts_numpad_hotkeys():
     assert set(kb.parse_hotkey("3")[0][0]) >= {4, 81}
     for name in hotkeys.NUMPAD_SCAN:
         kb.parse_hotkey(hotkeys.for_keyboard(name))
+
+
+def test_numpad_hotkey_binds_and_unbinds_cleanly():
+    """걸고 푼 뒤 처리기가 남지 않아야 한다.
+
+    목록을 넘기던 때는 add_hotkey 가 처리기를 건 다음 TypeError 로 넘어져
+    풀 수 없는 처리기가 남았다. 다시 걸 때마다 쌓여 한 번 누르면 여러 번
+    실행됐다. 전역 후크는 걸리지만 키를 보내지는 않는다.
+    """
+    import keyboard as kb
+
+    kb._listener.start_if_necessary()    # 처리기 표는 후크를 걸 때 생긴다
+
+    def handlers():
+        listener = kb._listener
+        return sum(len(v) for v in listener.nonblocking_hotkeys.values()) \
+            + sum(len(v) for v in listener.blocking_hotkeys.values())
+
+    before = handlers()
+    binder = hotkeys.HotkeyBinder()
+    # ctrl 처럼 스캔 코드가 여럿인 키는 처리기가 그 수만큼 걸리므로, 개수를
+    # 미리 셈하지 않고 처음 건 뒤의 수가 다시 걸어도 그대로인지 본다
+    bound = None
+    for _ in range(3):
+        failed = binder.bind([("num 3", "실행", lambda: None),
+                              ("ctrl+num 3", "중지", lambda: None),
+                              ("f8", "다른 것", lambda: None)])
+        assert failed == [], failed
+        bound = handlers() if bound is None else bound
+        assert handlers() == bound > before, (handlers(), bound, before)
+    binder.clear()
+    assert handlers() == before, (handlers(), before)
 
 
 def test_numpad_is_not_bare_modifier():

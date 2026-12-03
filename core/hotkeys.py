@@ -99,12 +99,17 @@ def for_keyboard(text: str):
     """keyboard.add_hotkey 에 넘길 값.
 
     숫자 패드 키가 없으면 문자열 그대로, 있으면 그 자리를 스캔 코드로 바꾼
-    목록. keyboard 는 목록 하나를 '한꺼번에 누르는 조합 하나'로 읽는다.
+    튜플. keyboard 는 튜플 하나를 '한꺼번에 누르는 조합 하나'로 읽는다.
+
+    목록이 아니라 튜플이어야 한다. add_hotkey 는 처리기를 먼저 걸고 나서
+    단축키를 dict 열쇠로 쓰는데, 목록이면 그때 TypeError 가 난다 — 처리기는
+    이미 걸린 채 손잡이가 돌아오지 않아 풀 수 없고, 다시 걸 때마다 쌓여
+    한 번 누르면 여러 번 실행된다.
     """
     parts = [p for p in normalize(text).split("+") if p]
     if not any(p in NUMPAD_SCAN for p in parts):
         return "+".join(parts)
-    return [NUMPAD_SCAN.get(p, p) for p in parts]
+    return tuple(NUMPAD_SCAN.get(p, p) for p in parts)
 
 
 # QKeySequence 가 알아듣는 이름 (화면 표기와 다른 것만)
