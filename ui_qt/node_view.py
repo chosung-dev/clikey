@@ -27,6 +27,8 @@ from Qt import QtCore, QtGui, QtWidgets
 
 from core.graph import Graph
 from core.graph.model import CHOICE_TYPES
+# 이름과 고정 노드는 MCP 서버도 함께 쓰므로 core 에 둔다
+from core.graph.schema import FIXED_TYPES, LABEL  # noqa: F401
 from ui_qt import theme as T
 
 # ---------------------------------------------------------------- 노드 종류
@@ -41,21 +43,6 @@ CATEGORY = {
     "image_match": "condition", "rgb_match": "condition",
     "ask": "ai", "ai_point": "ai", "ai_act": "ai",
     "loop": "loop",
-}
-
-#: 매크로마다 하나씩만 두고, 지울 수 없는 노드
-FIXED_TYPES = ("start", "stop")
-
-LABEL = {
-    "start": "시작", "stop": "종료",
-    "mouse_click": "마우스 클릭", "mouse_move": "마우스 이동",
-    "mouse_down": "마우스 누르기", "mouse_up": "마우스 떼기",
-    "key_press": "키 누르기", "key_down": "키 누르고 있기", "key_up": "키 떼기",
-    "delay": "대기",
-    "notify": "알림",
-    "image_match": "이미지 검색", "rgb_match": "색상 일치",
-    "ask": "AI 판단", "ai_point": "AI 위치 찾기", "ai_act": "AI 입력",
-    "loop": "반복",
 }
 
 def _rgb(hex_color: str):

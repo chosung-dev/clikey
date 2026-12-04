@@ -76,6 +76,7 @@ def start(port: int = PORT) -> bool:
     # 만들면 그 QObject 가 서버 스레드에 속하게 되고, 실행 스레드가 보낸
     # 신호는 Qt 이벤트 루프가 없는 그곳에 쌓이기만 해 알림이 뜨지 않는다.
     _attach_toast()
+    _attach_ui()        # 같은 까닭으로 메인 스레드에서 만든다
 
     def serve():
         global _error, _server
@@ -178,6 +179,95 @@ def apply(enabled: bool, port: int) -> None:
             return
         stop()          # 포트가 바뀌었으면 옮겨 앉는다
     start(port)
+
+
+class _UiHook:
+    """MCP 서버가 화면 쪽에 묻고 알리는 다리.
+
+    MCP 툴은 서버 스레드에서 돈다. 편집기와 목록은 UI 스레드에서만 만질 수
+    있으므로, 할 일을 신호로 넘기고 UI 스레드가 끝낼 때까지 기다린다
+    (BlockingQueuedConnection). 서버 스레드는 UI 스레드가 아니므로 막히지 않는다.
+    """
+
+    def __init__(self):
+        from PySide6.QtCore import QObject, Qt, Signal
+        from PySide6.QtWidgets import QApplication
+
+        class Bridge(QObject):
+            call = Signal(object)
+
+            def __init__(self):
+                super().__init__()
+                self.call.connect(self._run, Qt.BlockingQueuedConnection)
+
+            @staticmethod
+            def _run(box):
+                try:
+                    box["result"] = box["fn"]()
+                except Exception as exc:       # 화면 쪽 사정으로 툴이 넘어지지 않게
+                    box["error"] = exc
+
+        self._bridge = Bridge()
+        app = QApplication.instance()
+        if app is not None:
+            self._bridge.setParent(app)
+
+    def _on_ui(self, fn):
+        box = {"fn": fn}
+        self._bridge.call.emit(box)
+        return box.get("result")
+
+    @staticmethod
+    def _home():
+        from PySide6.QtWidgets import QApplication
+
+        from ui_qt.home import HomeWindow
+
+        for widget in QApplication.topLevelWidgets():
+            if isinstance(widget, HomeWindow):
+                return widget
+        return None
+
+    def _editor(self, path):
+        home = self._home()
+        if home is None:
+            return None
+        editor = home.editors.get(str(path))
+        if editor is None or not editor.isVisible():
+            return None
+        return editor
+
+    def editor_state(self, path) -> str:
+        """'' (열려 있지 않음) · 'clean' · 'dirty' · 'running'."""
+        def look():
+            editor = self._editor(path)
+            if editor is None:
+                return ""
+            if editor.runner.running:
+                return "running"
+            editor._check_dirty()
+            return "dirty" if editor.dirty else "clean"
+        return self._on_ui(look) or ""
+
+    def changed(self, path) -> None:
+        """파일을 고쳤다. 열린 편집기와 목록을 새로 읽힌다."""
+        def refresh():
+            editor = self._editor(path)
+            if editor is not None and not editor.dirty:
+                editor.reload_from_disk()
+            home = self._home()
+            if home is not None:
+                home.reload()
+        self._on_ui(refresh)
+
+
+def _attach_ui() -> None:
+    try:
+        import clikey_mcp
+
+        clikey_mcp.set_ui(_UiHook())
+    except Exception:
+        pass
 
 
 class _Toaster:

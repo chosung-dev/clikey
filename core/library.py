@@ -237,6 +237,20 @@ def save_image(pixmap, stem: str = "붙여넣은 이미지",
     return path
 
 
+def save_png(data: bytes, stem: str, root: Optional[Path] = None) -> Path:
+    """PNG 바이트를 템플릿 폴더에 저장한다. Qt 없이 쓰는 save_image."""
+    stem = "".join(ch for ch in (stem or "").strip() if ch not in INVALID_CHARS) \
+        or "캡처한 이미지"
+    folder = images_root(root)
+    path = folder / f"{stem}.png"
+    n = 2
+    while path.exists():
+        path = folder / f"{stem} {n}.png"
+        n += 1
+    path.write_bytes(data)
+    return path
+
+
 # ---------------------------------------------------------------- 폴더 관리
 
 INVALID_CHARS = set('\\/:*?"<>|')

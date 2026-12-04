@@ -362,6 +362,30 @@ class EditorWindow(FramelessWindow):
         self.inspector.show_node(None, None)
         self._check_dirty()
 
+    def reload_from_disk(self) -> None:
+        """밖에서(MCP) 고친 파일을 다시 읽는다. 저장 안 한 변경이 없을 때만 부른다.
+
+        되돌리기 기록에도 한 칸으로 남겨, 편집기에서 Ctrl+Z 로 Claude 가 고친
+        것을 되돌릴 수 있게 한다.
+        """
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                state = Graph.from_dict(json.load(f)).to_dict()
+        except Exception:
+            return
+
+        self._restore(state)
+        del self._history[self._hist_at + 1:]
+        self._history.append(state)
+        if len(self._history) > HISTORY_LIMIT:
+            self._history.pop(0)
+        self._hist_at = len(self._history) - 1
+
+        self._baseline = self._signature()
+        self._set_dirty(False)
+        self.refresh_macro_keys()
+        self.status.setText("Claude 가 고친 내용을 불러왔습니다")
+
     def _after_change(self, *_) -> None:
         """연결·이동 등 캔버스에서 일어난 변경 뒤."""
         if self._restoring:

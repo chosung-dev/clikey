@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import hotkeys
+from core.graph.schema import NODE_DEFAULTS
 from ui_qt import theme as T
 from ui_qt.rewind import HoldToRecordButton
 
@@ -1294,26 +1295,8 @@ def image_key(node_type: str) -> str:
     return ""
 
 
-DEFAULTS: Dict[str, Dict[str, Any]] = {
-    "start": {"hotkey": "", "step_delay": 0.03, "mouse_move_duration": 0.0,
-              "key_hold": None},
-    "stop": {"hotkey": ""},
-    "mouse_click": {"button": "left", "pos": {"x": 0, "y": 0}},
-    "mouse_move": {"pos": {"x": 0, "y": 0}},
-    "mouse_down": {"button": "left"},
-    "mouse_up": {"button": "left"},
-    "key_press": {"key": "enter", "hold": None},
-    "key_down": {"key": "shift"},
-    "key_up": {"key": "shift"},
-    "delay": {"seconds": 0.5},
-    "notify": {"title": "Clikey", "message": "", "seconds": 5, "sound": True},
-    "ask": {"prompt": "", "choices": ["1번", "2번", "3번", "4번"], "region": None},
-    "ai_point": {"prompt": "", "region": None},
-    "ai_act": {"prompt": "", "region": None, "rounds": 5},
-    "loop": {"max": 10},
-    "rgb_match": {"pos": {"x": 0, "y": 0}, "color": [255, 255, 255], "tolerance": 0},
-    "image_match": {"template": "", "region": None, "threshold": 0.9},
-}
+# 노드별 기본값은 MCP 서버도 함께 쓰므로 core 에 둔다
+DEFAULTS = NODE_DEFAULTS
 
 
 def build_widget(kind: str, value, options: Dict[str, Any], on_change: Setter) -> QWidget:
