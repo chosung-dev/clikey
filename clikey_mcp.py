@@ -23,7 +23,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.utilities.types import Image
 from mcp_types import TextContent
 
-from core import backups, capture, library, prefs, runlock, runreport
+from core import backups, capture, hotkeys, library, prefs, runlock, runreport
 from core.graph import Graph, GraphExecutor
 from core.graph import edit as graph_edit
 from core.graph import layout as graph_layout
@@ -77,6 +77,8 @@ class _Run:
         self.repeat = repeat
         self.interval = interval
         self.max_seconds = max_seconds
+        #: 앱에서 돌릴 때와 같은 정지 키 (종료 노드 → 기본 정지 키 → F9)
+        self.stop_key = runreport.stop_key_for(graph, prefs.load())
 
         #: 이 노드에 들어가기 직전에 멈추고 화면을 보여준다
         self.breakpoints = set(breakpoints or ())
@@ -124,7 +126,7 @@ class _Run:
         self.answered.clear()
         self.surfaced.set()          # run_macro / resume_macro 를 깨운다
 
-        # 답과 정지를 함께 기다린다. 답만 기다리면 판단 대기 중에 F9 가 듣지
+        # 답과 정지를 함께 기다린다. 답만 기다리면 판단 대기 중에 정지 키가 듣지
         # 않아, 사용자가 멈출 방법이 사라진다.
         end = time.monotonic() + DECISION_TIMEOUT
         while not self.answered.is_set():
@@ -155,7 +157,7 @@ class _Run:
     def _pause(self, node_id: str) -> None:
         """그 노드를 실행하기 전에 서서 화면을 보여주고 continue 를 기다린다.
 
-        기다리는 동안에도 F9 는 듣는다. 답이 없으면 판단 노드와 같이 시간이
+        기다리는 동안에도 정지 키는 듣는다. 답이 없으면 판단 노드와 같이 시간이
         다 되어 실행을 접는다 — 매크로가 마우스·키보드를 붙들고 있으므로.
         """
         try:
@@ -195,7 +197,7 @@ class _Run:
         # 되어, 고치려고 돌려 본 실행이 실제 실행과 다르게 움직인다.
         settings = self.graph.run_settings(prefs.load())
         try:
-            with runreport.stop_hotkey(self.stop):
+            with runreport.stop_hotkey(self.stop, self.stop_key):
                 for turn in range(max(1, self.repeat)):
                     if self.stop.is_set():
                         break
@@ -290,7 +292,8 @@ class _Run:
             return [_text({
                 "ok": True, "status": "running", "token": self.token,
                 "text": "아직 돌고 있습니다. 잠시 뒤 check_macro 에 이 token 을 "
-                        "넘겨 결과를 받으세요. 사용자는 F9 로 멈출 수 있습니다.",
+                        "넘겨 결과를 받으세요. 사용자는 "
+                        + hotkeys.display(self.stop_key) + " 로 멈출 수 있습니다.",
             })]
 
         if question["kind"] == "act":
@@ -529,7 +532,8 @@ def run_macro(name: str, repeat: int = 1, interval: float = 0.0,
     오래 걸려 status "running" 으로 돌아오면 함께 온 token 을 wait_for_macro
     에 넘겨 마저 기다린다.
 
-    사용자는 언제든 F9 로 멈출 수 있다.
+    사용자는 언제든 그 매크로의 정지 단축키(종료 노드의 키, 없으면 설정의
+    기본 정지 키)로 멈출 수 있다.
     """
     _sweep()
     entry, problem = _load(name)
@@ -543,7 +547,7 @@ def run_macro(name: str, repeat: int = 1, interval: float = 0.0,
     if busy is not None:
         return [_text({"ok": False, "status": "busy",
                        "text": "‘" + busy + "’ 가 돌고 있습니다. 끝나기를 "
-                               "기다리거나 F9 로 멈춘 뒤 다시 부르세요."})]
+                               "기다리거나 정지 단축키로 멈춘 뒤 다시 부르세요."})]
 
     try:
         graph = Graph.from_json(entry.path.read_text(encoding="utf-8"))
@@ -658,7 +662,7 @@ def continue_macro(token: str, step: bool = False,
 
 @mcp.tool()
 def stop_macro(token: str) -> list:
-    """돌고 있거나 멈춰 있는 실행을 그만둔다. F9 와 같다."""
+    """돌고 있거나 멈춰 있는 실행을 그만둔다. 정지 단축키와 같다."""
     run = _find(token)
     if run is None:
         return [_text({"ok": False, "status": "finished",

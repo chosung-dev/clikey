@@ -17,6 +17,25 @@ from core.graph.engine import RunResult
 
 STOP_HOTKEY = "f9"
 
+
+def stop_key_for(graph: Any = None, defaults: Optional[Dict[str, Any]] = None) -> str:
+    """이 매크로를 멈출 단축키.
+
+    종료 노드에 적힌 키, 없으면 설정의 기본 정지 키, 그것도 없으면 F9.
+    앱에서 돌릴 때와 MCP 로 돌릴 때 같은 키로 멈추게 한다.
+    """
+    if graph is not None:
+        for node in graph.nodes.values():
+            if node.type == "stop":
+                key = str(node.params.get("hotkey") or "")
+                if key:
+                    return key
+    if defaults:
+        key = str(defaults.get("default_stop_key") or "")
+        if key:
+            return key
+    return STOP_HOTKEY
+
 REASON_TEXT = {
     StopReason.COMPLETED: "끝까지 실행했습니다",
     StopReason.STOP_NODE: "중지 노드에서 끝났습니다",

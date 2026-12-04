@@ -102,12 +102,20 @@ class ImageMatcher:
 
         if mask is not None:
             mask_3ch = cv2.merge([mask, mask, mask])
-            result = cv2.matchTemplate(screenshot_bgr, template, cv2.TM_CCORR_NORMED, mask=mask_3ch)
+            # 자리는 무늬로 고른다(CCOEFF). 밝기로 고르면(CCORR) 흰 손가락 같은
+            # 밝은 템플릿이 밝은 버튼·글자 쪽으로 끌려가 정작 그 무늬는 놓친다.
+            result = cv2.matchTemplate(screenshot_bgr, template, cv2.TM_CCOEFF_NORMED, mask=mask_3ch)
+            # 고른 색만 있는 곳(새까만 화면 등)에서는 0 으로 나누어 NaN·inf 나
+            # 1 을 넘는 값이 나온다. 그대로 두면 minMaxLoc 이 그곳이나 엉뚱한
+            # 자리(-1 등)를 돌려준다.
+            result = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+            result[result > 1.0 + 1e-6] = 0.0
             _, _, _, max_loc = cv2.minMaxLoc(result)
 
             template_h, template_w = template.shape[:2]
             y, x = max_loc[1], max_loc[0]
-            if y + template_h > screenshot_bgr.shape[0] or x + template_w > screenshot_bgr.shape[1]:
+            if (y < 0 or x < 0 or y + template_h > screenshot_bgr.shape[0]
+                    or x + template_w > screenshot_bgr.shape[1]):
                 return None
             roi = screenshot_bgr[y:y + template_h, x:x + template_w]
 

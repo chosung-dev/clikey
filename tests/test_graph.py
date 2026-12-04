@@ -527,6 +527,49 @@ def test_summarize_run_marks_a_failed_decision():
     assert summary["path"] == ["ask(a) → 없음"], summary["path"]
 
 
+def test_stop_key_follows_the_macro_then_the_default():
+    g = ask_graph()
+    g.add_node("stop", {"hotkey": "f8"}, node_id="end")
+    # 종료 노드에 적힌 키가 먼저
+    assert runreport.stop_key_for(g, {"default_stop_key": "f10"}) == "f8"
+
+    g.nodes["end"].params["hotkey"] = ""
+    # 없으면 설정의 기본 정지 키, 그것도 없으면 F9
+    assert runreport.stop_key_for(g, {"default_stop_key": "f10"}) == "f10"
+    assert runreport.stop_key_for(g, {}) == runreport.STOP_HOTKEY
+    assert runreport.stop_key_for(None, None) == runreport.STOP_HOTKEY
+
+
+def test_transparent_template_on_a_black_screen():
+    """투명한 곳이 있는 템플릿을 새까만 화면에서 찾아도 터지지 않는다."""
+    import tempfile
+
+    import cv2
+    import numpy as np
+
+    from core.image_matcher import ImageMatcher
+
+    tpl = np.zeros((20, 20, 4), np.uint8)
+    tpl[5:15, 5:15] = (255, 255, 255, 255)
+    tpl[8:12, 8:12, :3] = 90
+    path = os.path.join(tempfile.mkdtemp(), "t.png")
+    cv2.imwrite(path, tpl)
+
+    black = np.zeros((200, 300, 3), np.uint8)
+    shown = black.copy()
+    shown[100:110, 50:60] = 255
+    shown[103:107, 53:57] = 90
+
+    grab = ImageMatcher.__dict__["_take_screenshot"]
+    try:
+        ImageMatcher._take_screenshot = staticmethod(lambda region=None: black)
+        assert ImageMatcher.find_image_on_screen(path, 0.7, (0, 0, 300, 200)) is None
+        ImageMatcher._take_screenshot = staticmethod(lambda region=None: shown)
+        assert ImageMatcher.find_image_on_screen(path, 0.7, (0, 0, 300, 200)) == (55, 105)
+    finally:
+        ImageMatcher._take_screenshot = grab
+
+
 def test_ask_graph_survives_a_roundtrip():
     g = ask_graph()
     restored = Graph.from_dict(g.to_dict())
