@@ -178,6 +178,9 @@ class EditorWindow(FramelessWindow):
         self.runner = MacroRunner(self)
         self.runner.node_entered.connect(self._on_node_entered)
         self.runner.finished.connect(self._on_run_finished)
+        #: 대시보드에서 시작해 이미 돌고 있는 실행. 편집기를 열면 이 매크로의
+        #: 단축키를 편집기가 가져오므로, 그 실행도 여기서 보이고 멈출 수 있어야 한다.
+        self._adopted: Optional[MacroRunner] = None
 
         self.setStyleSheet(T.stylesheet())
         self._refresh_status()
@@ -880,8 +883,55 @@ class EditorWindow(FramelessWindow):
             "한 출력에서 두 갈래로 나가는 등 지금 규칙에 맞지 않는 연결입니다.\n\n"
             "이대로 저장하면 그 연결은 사라집니다.")
 
+    @property
+    def is_running(self) -> bool:
+        """여기서 돌렸든 대시보드에서 돌렸든 이 매크로가 도는 중인가."""
+        return self.runner.running or (
+            self._adopted is not None and self._adopted.running)
+
+    def adopt_run(self, runner: MacroRunner, who: str = "대기 화면에서") -> None:
+        """대시보드나 Claude(MCP) 가 시작한 실행을 이 편집기에 보이게 한다.
+
+        `runner` 는 MacroRunner 이거나 같은 모양(node_entered·finished 신호,
+        running, stop)을 갖춘 것이다. `who` 는 상태 줄에 누가 돌리는지 적는다.
+
+        편집기가 열려 있는 동안에는 이 매크로의 단축키를 편집기가 맡는다.
+        넘겨받지 않으면 실행 중인데도 버튼은 '실행' 이고, 정지 키를 눌러도
+        편집기 자신의 실행(없음)만 멈추려 해서 그 실행을 멈출 수 없다.
+        실행권(runlock)은 시작한 대시보드가 끝날 때 놓으므로 여기서는 손대지 않는다.
+        """
+        if not runner.running or runner is self._adopted:
+            return
+        self._adopted = runner
+        runner.node_entered.connect(self._on_node_entered)
+        runner.finished.connect(self._on_adopted_finished)
+
+        _, stop_key = self.macro_keys()
+        self.run_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.status.setText(
+            f"{who} 실행 중…  {hotkeys.display(stop_key)} 로 중지" if stop_key
+            else f"{who} 실행 중…  중지 버튼으로 멈춥니다")
+
+    def _on_adopted_finished(self, result) -> None:
+        runner, self._adopted = self._adopted, None
+        if runner is not None:
+            for signal, slot in ((runner.node_entered, self._on_node_entered),
+                                 (runner.finished, self._on_adopted_finished)):
+                try:
+                    signal.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+        self._clear_active_node()
+        self.stop_btn.setEnabled(self.runner.running)
+        self._refresh_run_button()
+        # MCP 실행은 첫 회차를 시작하기 전에 멈추면 결과 없이 끝난다
+        self.status.setText(describe(result) if result is not None
+                            else "실행이 끝났습니다")
+        QTimer.singleShot(6000, self._refresh_status)
+
     def run_macro(self) -> None:
-        if self.runner.running:
+        if self.is_running:
             return
 
         # 버튼은 이미 잠겨 있다. 단축키로도 들어올 수 있으므로 여기서도
@@ -932,6 +982,8 @@ class EditorWindow(FramelessWindow):
 
     def stop_macro(self) -> None:
         self.runner.stop()
+        if self._adopted is not None:
+            self._adopted.stop()
         self.status.setText("중지하는 중…")
 
     def _on_node_entered(self, node_id: str) -> None:
@@ -945,12 +997,15 @@ class EditorWindow(FramelessWindow):
             ui.view.update()
         self._active_node = node_id
 
-    def _on_run_finished(self, result) -> None:
-        runlock.release()
+    def _clear_active_node(self) -> None:
         if self._active_node and self._active_node in self.made:
             self.made[self._active_node].view.running = False
             self.made[self._active_node].view.update()
         self._active_node = None
+
+    def _on_run_finished(self, result) -> None:
+        runlock.release()
+        self._clear_active_node()
 
         self.stop_btn.setEnabled(False)
         self._refresh_run_button()
@@ -1198,7 +1253,7 @@ class EditorWindow(FramelessWindow):
         까닭은 마우스를 올렸을 때만 보여준다.
         """
         blocked = self.model.mcp_only
-        self.run_btn.setEnabled(not blocked and not self.runner.running)
+        self.run_btn.setEnabled(not blocked and not self.is_running)
         self.run_btn.setToolTip(self.MCP_ONLY_WHY if blocked else "")
 
     def _refresh_status(self) -> None:

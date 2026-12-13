@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
+    QApplication,
     QWidget,
 )
 
@@ -1234,6 +1235,8 @@ class HomeWindow(FramelessWindow):
         self._drawer_open = False
         #: 좁을 때는 목록을 밀어내지 않고 그 위에 겹쳐 띄운다
         self._sidebar_floating = False
+        #: 펼친 서랍의 바깥 클릭을 앱 전체에서 거르는 중인가
+        self._watching_outside = False
         #: 마우스 뒤로/앞으로 버튼용 이동 기록 (지나온 폴더)
         self._bound_macros = 0       # 단축키가 걸린 매크로 수
         self._back_stack: List[str] = []
@@ -1260,6 +1263,9 @@ class HomeWindow(FramelessWindow):
         self.binder = hotkeys.HotkeyBinder()
         self.runners = {}
         self.running_paths = set()
+        #: Claude(MCP) 가 돌리는 실행. 매크로 경로 → mcp_bridge 의 RunView.
+        #: 그 매크로의 편집기가 열리면 넘겨준다.
+        self.outside_runs = {}
         self.last_results = {}
         self._failed_keys = []
 
@@ -1615,6 +1621,18 @@ class HomeWindow(FramelessWindow):
             self.sidebar.setGeometry(0, 0, self.sidebar.width(), self.height())
             self.sidebar.raise_()
 
+        # 서랍이 펼쳐진 동안만 바깥 클릭을 지켜본다. 클릭은 그 자리의 위젯
+        # (목록 행·빈 자리)으로 가서 이 창에는 오지 않으므로 앱 전체에서 거른다.
+        watch = floating and shown
+        if watch != self._watching_outside:
+            self._watching_outside = watch
+            app = QApplication.instance()
+            if app is not None:
+                if watch:
+                    app.installEventFilter(self)
+                else:
+                    app.removeEventFilter(self)
+
         self.folder_btn.setToolTip(
             "폴더 목록 접기" if shown else "폴더 목록 펼치기")
         self._refresh_empty_hint()
@@ -1627,6 +1645,26 @@ class HomeWindow(FramelessWindow):
             self._sidebar_collapsed = not self._sidebar_collapsed
             save_app_state({"sidebar_collapsed": self._sidebar_collapsed})
         self._set_sidebar_floating(self._sidebar_floating)
+
+    def eventFilter(self, obj, event):
+        """좁은 창에서 펼친 폴더 서랍은 바깥을 누르면 접는다.
+
+        목록 위를 눌렀을 때는 접기만 하고 클릭은 삼킨다 — 접으려고 누른 것이
+        행을 열거나 고르는 일이 되면 안 된다. 버튼·검색칸 같은 다른 곳은
+        접으면서 원래 하던 일도 그대로 한다.
+        """
+        if (event.type() == QEvent.MouseButtonPress
+                and self._drawer_open and self._sidebar_floating
+                and isinstance(obj, QWidget) and obj.window() is self
+                # 폴더 버튼은 스스로 접는다. 여기서 먼저 접으면 버튼이 다시 편다.
+                and not (obj is self.folder_btn
+                         or self.folder_btn.isAncestorOf(obj))):
+            pos = self.mapFromGlobal(event.globalPosition().toPoint())
+            if not self.sidebar.geometry().contains(pos):
+                self._collapse_sidebar_if_cramped()
+                if obj is self.scroll or self.scroll.isAncestorOf(obj):
+                    return True
+        return super().eventFilter(obj, event)
 
     def _collapse_sidebar_if_cramped(self) -> None:
         """좁은 창에서 폴더를 고르면 목록을 다시 보여준다."""
@@ -1748,6 +1786,10 @@ class HomeWindow(FramelessWindow):
         macro.last_run = library.humanize(runlog.mark(macro.path))
         self._mark_running(macro, True)
 
+        editor = self.editors.get(key)
+        if editor is not None:
+            editor.adopt_run(runner)
+
     def stop_macro(self, macro: Macro) -> None:
         runner = self.runners.get(str(macro.path))
         if runner is not None:
@@ -1779,6 +1821,11 @@ class HomeWindow(FramelessWindow):
     def reload(self, select: Optional[str] = None) -> None:
         """디스크를 다시 읽고 사이드바·목록을 새로 그린다."""
         self.macros = load_macros()
+        # 디스크에서 새로 읽으면 모두 '대기' 로 돌아온다. 도는 중인 것은 되살린다 —
+        # 실행 중에 편집기에서 저장하거나 Claude 가 고치면 여기로 온다.
+        for macro in self.macros:
+            if self._path_running(str(macro.path)):
+                macro.status = RUNNING
         if select is not None:
             self.folder_key = select
         if self.folder_key != ALL_FOLDERS and \
@@ -2106,6 +2153,50 @@ class HomeWindow(FramelessWindow):
         self.editors[key] = editor
         editor.show()
         self._rebind_hotkeys()      # 이 매크로 키는 편집기가 맡는다
+
+        # 여기서나 Claude 가 이미 돌리고 있으면 편집기도 그 실행을 보고 멈출 수
+        # 있어야 한다. 위에서 이 화면의 키를 풀었으므로, 넘기지 않으면 정지 키로
+        # 멈출 길이 없다.
+        for runner, who in ((self.runners.get(key), "대기 화면에서"),
+                            (self.outside_runs.get(key), "Claude 가")):
+            if runner is not None and runner.running:
+                editor.adopt_run(runner, who)
+
+    def watch_outside_run(self, path, view) -> None:
+        """Claude(MCP) 가 이 매크로를 돌리기 시작했다. 열린 편집기에 넘긴다."""
+        key = str(path)
+        old = self.outside_runs.get(key)
+        if old is not None and old is not view and not old.running:
+            old.deleteLater()           # 끝난 지난 실행은 치운다
+        self.outside_runs[key] = view
+        # 목록에도 '실행 중' 으로. 끝나는 알림은 실행 스레드에서 오지만 view 가
+        # UI 스레드에 살므로 이 화면의 처리는 UI 스레드에서 돈다.
+        view.finished.connect(self._sync_outside_runs)
+        for macro in self.macros:
+            if str(macro.path) == key:
+                # 실행 기록은 MCP 쪽이 적었다. 행이 '방금' 으로 바뀌게 다시 읽는다
+                macro.last_run = runlog.text(macro.path)
+                self._mark_running(macro, True)
+                break
+
+        editor = self.editors.get(key)
+        if editor is not None:
+            editor.adopt_run(view, "Claude 가")
+
+    def _path_running(self, key: str) -> bool:
+        """여기서든 Claude 가든 이 매크로가 도는 중인가."""
+        for runner in (self.runners.get(key), self.outside_runs.get(key)):
+            if runner is not None and runner.running:
+                return True
+        return False
+
+    def _sync_outside_runs(self, *_) -> None:
+        """Claude 실행이 끝났다. 끝난 매크로의 '실행 중' 을 내린다."""
+        for macro in self.macros:
+            key = str(macro.path)
+            if key in self.outside_runs and macro.status == RUNNING \
+                    and not self._path_running(key):
+                self._mark_running(macro, False)
 
     def _editor_closed(self, key: str) -> None:
         self.editors.pop(key, None)

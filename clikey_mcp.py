@@ -23,7 +23,8 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.utilities.types import Image
 from mcp_types import TextContent
 
-from core import backups, capture, hotkeys, library, prefs, runlock, runreport
+from core import (backups, capture, hotkeys, library, prefs, runlock,
+                  runlog, runreport)
 from core.graph import Graph, GraphExecutor
 from core.graph import edit as graph_edit
 from core.graph import layout as graph_layout
@@ -53,8 +54,9 @@ def set_toast(fn) -> None:
     _toast = fn
 
 
-#: 앱이 켜져 있을 때 ui_qt.mcp_bridge 가 넣어준다. editor_state(path) 와
-#: changed(path) 를 가진다. 없으면(서버만 띄웠을 때) 편집기를 살피지 않는다.
+#: 앱이 켜져 있을 때 ui_qt.mcp_bridge 가 넣어준다. editor_state(path),
+#: changed(path), run_started(path, run) 를 가진다. 없으면(서버만 띄웠을 때)
+#: 편집기를 살피지 않는다.
 _ui = None
 
 
@@ -106,6 +108,18 @@ class _Run:
         #: 사용자에게는 다른 이유를 보여야 한다.
         self.expired = False
         self.thread: Optional[threading.Thread] = None
+        #: 앱이 켜져 있으면 이 실행을 화면(편집기)에 보이는 쪽. node(id) 와
+        #: done(result) 를 가진다. 실행 스레드에서 불리므로 화면 쪽이 넘겨받는다.
+        self.watch = None
+
+    def _tell(self, what: str, value) -> None:
+        """화면 쪽에 알린다. 화면 사정으로 실행이 넘어지면 안 된다."""
+        if self.watch is None:
+            return
+        try:
+            getattr(self.watch, what)(value)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 판단
 
@@ -146,6 +160,7 @@ class _Run:
 
     def on_node(self, node_id: str) -> None:
         """엔진이 노드에 들어가기 직전에 부른다."""
+        self._tell("node", node_id)
         if self.trace:
             if len(self.visited) < self.TRACE_LIMIT:
                 self.visited.append(node_id)
@@ -238,6 +253,7 @@ class _Run:
             self.finished_at = time.monotonic()
             self.surfaced.set()
             runlock.release()
+            self._tell("done", result)
 
     def start(self) -> None:
         self.thread = threading.Thread(target=self._work, daemon=True,
@@ -582,6 +598,18 @@ def run_macro(name: str, repeat: int = 1, interval: float = 0.0,
                breakpoints=stops, trace=bool(trace),
                shot_at_end=bool(screenshot_at_end), shot_region=shot_region)
     _remember(run)
+    # Claude 가 돌린 것도 실행이다 — 목록의 '마지막 실행' 에 남긴다
+    try:
+        runlog.mark(entry.path)
+    except Exception:
+        pass
+    # 앱의 편집기도 이 실행을 보고 멈출 수 있게 한다. 편집기가 열려 있으면
+    # 이 매크로의 정지 키를 편집기가 쥐고 있기 때문이다.
+    if _ui is not None and hasattr(_ui, "run_started"):
+        try:
+            run.watch = _ui.run_started(entry.path, run)
+        except Exception:
+            run.watch = None
     run.start()
     run.wait()
     return run.payload()

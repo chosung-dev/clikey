@@ -207,6 +207,35 @@ class _UiHook:
                 except Exception as exc:       # 화면 쪽 사정으로 툴이 넘어지지 않게
                     box["error"] = exc
 
+        class RunView(QObject):
+            """MCP 실행을 편집기에 MacroRunner 처럼 보이게 한다.
+
+            편집기의 adopt_run 이 쓰는 것(node_entered·finished 신호, running,
+            stop)만 갖춘다. 신호는 실행 스레드에서 나가지만 이 객체는 UI
+            스레드에 살므로, 편집기 쪽 처리는 UI 스레드로 넘어가 돈다.
+            """
+            node_entered = Signal(str)
+            finished = Signal(object)
+
+            def __init__(self, run):
+                super().__init__()
+                self._run = run
+
+            @property
+            def running(self) -> bool:
+                return not self._run.done
+
+            def stop(self) -> None:
+                self._run.stop.set()
+
+            # clikey_mcp._Run 이 실행 스레드에서 부른다
+            def node(self, node_id: str) -> None:
+                self.node_entered.emit(node_id)
+
+            def done(self, result) -> None:
+                self.finished.emit(result)
+
+        self._RunView = RunView
         self._bridge = Bridge()
         app = QApplication.instance()
         if app is not None:
@@ -248,6 +277,20 @@ class _UiHook:
             editor._check_dirty()
             return "dirty" if editor.dirty else "clean"
         return self._on_ui(look) or ""
+
+    def run_started(self, path, run):
+        """MCP 실행이 시작된다. 편집기가 그 실행을 보고 멈출 수 있게 넘긴다.
+
+        돌려준 객체를 실행이 쥐고 노드마다·끝날 때 알린다.
+        """
+        def attach():
+            home = self._home()
+            view = self._RunView(run)
+            view.setParent(home or self._bridge)
+            if home is not None:
+                home.watch_outside_run(path, view)
+            return view
+        return self._on_ui(attach)
 
     def changed(self, path) -> None:
         """파일을 고쳤다. 열린 편집기와 목록을 새로 읽힌다."""

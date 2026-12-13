@@ -80,6 +80,25 @@ def test_junk_in_state_is_ignored():
 
 # ----------------------------------------------------------------
 
+def test_marks_from_two_threads_all_survive():
+    """앱(UI 스레드)과 Claude(MCP 서버 스레드)가 한꺼번에 적어도 하나도 잃지 않는다."""
+    import threading
+
+    from core.persistence import load_app_state, save_app_state
+
+    clear()
+    save_app_state({"other_setting": 7})
+    paths = [f"C:/동시/{i}.clikey" for i in range(40)]
+    threads = [threading.Thread(target=runlog.mark, args=(p,)) for p in paths]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert all(runlog.get(p) > 0 for p in paths), \
+        [p for p in paths if runlog.get(p) == 0]
+    assert load_app_state().get("other_setting") == 7      # 다른 설정도 그대로
+
+
 def main():
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]

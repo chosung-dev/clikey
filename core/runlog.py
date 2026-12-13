@@ -14,7 +14,7 @@ import time
 from typing import Dict
 
 from core.library import humanize
-from core.persistence import load_app_state, save_app_state
+from core.persistence import load_app_state, save_app_state, state_lock
 
 STATE_KEY = "last_run"
 
@@ -44,16 +44,20 @@ def get(path) -> float:
 def mark(path, when: float = 0.0) -> float:
     """지금(또는 주어진 시각)을 실행 시각으로 적는다."""
     when = when or time.time()
-    table = _load()
-    table[str(path)] = when
-    _save(table)
+    # Claude(MCP) 실행은 서버 스레드에서 적는다. 앱 쪽 기록과 겹쳐도 하나가
+    # 사라지지 않게 읽고 쓰는 것을 한 번에 한다.
+    with state_lock:
+        table = _load()
+        table[str(path)] = when
+        _save(table)
     return when
 
 
 def forget(path) -> None:
-    table = _load()
-    if table.pop(str(path), None) is not None:
-        _save(table)
+    with state_lock:
+        table = _load()
+        if table.pop(str(path), None) is not None:
+            _save(table)
 
 
 def rename(old, new) -> None:
@@ -61,12 +65,13 @@ def rename(old, new) -> None:
     old, new = str(old), str(new)
     if old == new:
         return
-    table = _load()
-    when = table.pop(old, None)
-    if when is None:
-        return
-    table[new] = when
-    _save(table)
+    with state_lock:
+        table = _load()
+        when = table.pop(old, None)
+        if when is None:
+            return
+        table[new] = when
+        _save(table)
 
 
 def text(path) -> str:
