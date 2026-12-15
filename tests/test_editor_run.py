@@ -239,6 +239,30 @@ def test_narrow_drawer_closes_on_outside_click():
         home.deleteLater()
 
 
+def test_app_runs_have_no_time_limit():
+    """앱에서 돌리는 실행은 10분 같은 시간 제한 없이 계속 돈다."""
+    from ui_qt import runner as runner_mod
+
+    seen = {}
+    real = runner_mod.GraphExecutor
+
+    class Spy(real):
+        def __init__(self, *a, **k):
+            seen.update(k)
+            super().__init__(*a, **k)
+
+    g = Graph()
+    g.add_node("start", node_id="s")
+    runner_mod.GraphExecutor = Spy
+    try:
+        r = MacroRunner()
+        assert r.start(g, bind_stop_hotkey=False)
+        r._thread.join(5)
+    finally:
+        runner_mod.GraphExecutor = real
+    assert seen.get("max_seconds", "없음") is None, seen.get("max_seconds")
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

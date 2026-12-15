@@ -44,10 +44,15 @@ class MacroRunner(QObject):
 
     def start(self, graph: Graph, step_delay: float = 0.0,
               mouse_move_duration: float = 0.0,
-              max_seconds: Optional[float] = 600.0,
+              max_seconds: Optional[float] = None,
               bind_stop_hotkey: bool = True,
               stop_hotkey: str = STOP_HOTKEY) -> bool:
-        """`bind_stop_hotkey=False` 는 부르는 쪽이 정지키를 직접 관리할 때."""
+        """`bind_stop_hotkey=False` 는 부르는 쪽이 정지키를 직접 관리할 때.
+
+        앱에서 돌리는 실행은 시간 제한이 없다(`max_seconds=None`). 물약 먹기처럼
+        계속 지켜보는 매크로가 있고, 사람이 정지 키로 언제든 멈출 수 있다.
+        예전에는 10분에서 말없이 끊겼다.
+        """
         if self.running:
             return False
 

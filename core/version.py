@@ -2,7 +2,7 @@
 import urllib.request
 import re
 
-__version__ = "v2.0.8"
+__version__ = "v2.0.9"
 
 GITHUB_OWNER = "chosung-dev"
 GITHUB_REPO = "clikey"
